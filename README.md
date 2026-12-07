@@ -1,134 +1,95 @@
-# Snowflake Benchmark Streamlit App
-This is a Streamlit-based benchmarking tool designed to measure query performance on large Snowflake datasets (up to 5M+ rows). It supports common comparison types such as:
+<div align="center">
 
-- `MINUS`
-- `LEFT JOIN`
-- `HASH JOIN`
-- `SIMPLE COUNT`
+# ⏱️ Snowflake table benchmark
 
-## 🔧 Features
-- Select up to 6 `RESPONSE_TIME_*` tables to benchmark
-- Toggle between MINUS, LEFT JOIN, and HASH JOIN
-- Choose a join key (`PATIENT_ID` or `GUID`)
-- View and download benchmark results
-- Automatically logs results to a `BENCHMARK_RESULTS` table in Snowflake
-- Includes clear dark-mode compatible charts and responsive layout
+**Up to six tables. Four kinds of query. Three laps each.**
 
-## 🚀 Getting Started
-### Prerequisites
-```bash
-pip install streamlit snowflake-snowpark-python pandas plotly
+![Python 3.11](https://img.shields.io/badge/Python-3.11-29b5e8?style=flat-square&labelColor=11567f&logo=python&logoColor=white)
+![Streamlit app](https://img.shields.io/badge/Streamlit-app-29b5e8?style=flat-square&labelColor=11567f&logo=streamlit&logoColor=white)
+![Snowflake Snowpark](https://img.shields.io/badge/Snowflake-Snowpark-29b5e8?style=flat-square&labelColor=11567f&logo=snowflake&logoColor=white)
+![pandas results](https://img.shields.io/badge/pandas-results-29b5e8?style=flat-square&labelColor=11567f&logo=pandas&logoColor=white)
+![License MIT](https://img.shields.io/badge/License-MIT-29b5e8?style=flat-square&labelColor=11567f)
+
+</div>
+
+A Streamlit app that times queries on your own Snowflake tables. Pick the tables, pick a query type, and compare the average times in a table and a bar chart.
+
+## The race card
+
+| Lane | Query type | What runs | What it tells you |
+| :---: | --- | --- | --- |
+| 1 | `SIMPLE COUNT` | `COUNT(*)` on the table | How long a plain row count takes |
+| 2 | `MINUS` | The table minus itself, comparing every column | The cost of a full row-by-row comparison |
+| 3 | `LEFT JOIN` | The table joined to itself on the keys you choose | The cost of finding unmatched records by key |
+| 4 | `HASH JOIN` | `HASH(*)` of each row, minus the same | The cost of comparing row hashes instead of columns |
+
+> [!NOTE]
+> Each table is compared **with itself**. The app measures how long a comparison takes. It doesn't report differences between two tables.
+
+## A lap
+
+```mermaid
+flowchart LR
+    F["Filter by name"] --> T["Pick up to 6 tables"] --> Q["Pick a query type"] --> R["Run 3 times"] --> A["Average seconds"]
+    A --> C["Table and bar chart"]
+    A --> D["CSV download"]
+    A --> L[("BENCHMARK_LOGS")]
 ```
 
-### 1. Set up your environment
+- The list shows every table and view your role can see, apart from databases whose names start with `SNOWFLAKE`.
+- `LEFT JOIN` asks for one or more join keys for each table.
+- **Stop Benchmark** ends the run before the next table starts.
+- Each result is also saved to a `BENCHMARK_LOGS` table, which the app creates in your current schema if it can.
+
+## To the start line
+
+You need Python 3.11 and a Snowflake account.
+
 ```bash
-rm -rf venv                                                     
-conda env update --file environment.yml --prune
-# OR if you prefer using Python's built-in venv:
+git clone https://github.com/mohamedshez/benchmark-snowflake-tables.git
+cd benchmark-snowflake-tables
 python -m venv .venv
-source .venv/bin/activate  # On Windows use: .venv\Scripts\activate
-pip install -r requirements.txt
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install streamlit snowflake-snowpark-python pandas
 ```
 
-### 2. Configure Snowflake credentials
-Create a `.streamlit/secrets.toml` file with your Snowflake credentials:
+Put your own details in `.streamlit/secrets.toml`. The section must be called `[account]`:
+
 ```toml
-[snowflake]
-account  = "123"
+[account]
+account       = "YOUR_ACCOUNT"
 authenticator = "externalbrowser"
-user     = "abc@email.com"
-password = "12345"
-role     = "DEVELOPER"
-database = "RESEARCHER"
-schema = "MS"
-warehouse = "WAREHOUSE_XS"
+user          = "YOUR_USER"
+role          = "YOUR_ROLE"
+database      = "YOUR_DATABASE"
+schema        = "YOUR_SCHEMA"
+warehouse     = "YOUR_WAREHOUSE"
 ```
 
-### 3. Run the app
 ```bash
 streamlit run streamlit_app.py
 ```
 
-## Why the different Query types for the benchmark?:
-### 1. 🔄 LEFT JOIN
-Purpose:
-Finds records in one table (t1) that do not have a matching row in another table (t2) based on a key (e.g. PATIENT_ID).
+`externalbrowser` signs you in through your browser, so no password is needed.
 
-#### Query Logic:
-```sql
-Copy
-Edit
-SELECT COUNT(*)
-FROM table t1
-LEFT JOIN table t2
-  ON t1.PATIENT_ID = t2.PATIENT_ID
-WHERE t2.PATIENT_ID IS NULL
-```
+> [!WARNING]
+> `.streamlit/secrets.toml` is tracked by Git in this repository. Don't commit your real details.
 
-#### Usage:
-- Ideal for asymmetric comparisons — i.e., "what's in A but not in B?"
-- Often used for record-level diffing
-- Performance depends on join key cardinality and indexing
+## Reading the times fairly
 
-### 2. ➖ MINUS
-Purpose:
-Returns rows from the first query that do not appear in the second — based on full row equality.
+- **Snowflake can reuse a recent result.** Laps two and three of the same query may come back almost at once, which lowers the average. `MINUS` avoids this because it includes a random filter.
+- **Warehouse size matters.** Compare runs made on the same warehouse.
+- **Hashes can collide.** It's rare, but two different rows can share a hash, so `HASH JOIN` is not proof that rows match.
+- **Every run uses warehouse credits.** Start with a small table.
 
-#### Query Logic:
-```sql
-sql
-Copy
-Edit
-SELECT COUNT(*)
-FROM (
-  SELECT * FROM table
-  MINUS
-  SELECT * FROM table
-)
-```
+## In the pit
 
-#### Usage:
-- Best for full-table equality checks
-- Detects any difference across all columns
-- Can be more expensive due to row-wise hashing and deduplication
+| File | Job |
+| --- | --- |
+| [`streamlit_app.py`](streamlit_app.py) | The screen, the queries and the timing |
+| [`utils/connection_utils.py`](utils/connection_utils.py) | Connects inside Snowflake, or with your secrets file |
+| [`environment.yml`](environment.yml) | Packages for running it inside Snowflake |
 
-### 3. 🔐 HASH JOIN (using HASH(*))
-Purpose:
-Generates a hash signature for each row and compares those — useful for quickly detecting row-level changes.
+There are no automated tests yet.
 
-#### Query Logic:
-```sql
-Copy
-Edit
-SELECT COUNT(*)
-FROM (
-  SELECT HASH(*) FROM table
-  MINUS
-  SELECT HASH(*) FROM table
-)
-```
-
-#### Usage:
-- Useful when rows are large (many columns) but comparisons can be simplified
-- Efficient way to diff content without needing to list each column
-- May produce false negatives if hashes collide (rare but possible)
-- Performance can vary based on data distribution and hash function efficiency
-
-### 4. 📊 Benchmark Results
-The results of the benchmarks are stored in a Snowflake table called `BENCHMARK_RESULTS`. You can view and download these results directly from the Streamlit app or from the confluence document.
-### Query Type Comparison Table
-#### This table summarizes the different query types used in the benchmark, their comparison logic, and performance notes.
-
-| Query Type   | Compares On          | Best For                               | Performance Notes                          |
-|--------------|----------------------|----------------------------------------|--------------------------------------------|
-| LEFT JOIN   | One or more columns  | Key-based record matching              | Fast if join keys are indexed               |
-| MINUS       | All columns          | Full row diffing (structural match)   | Slower due to full row comparison           |
-| HASH JOIN   | Row hash (HASH(*))  | Lightweight full row comparison        | Faster than MINUS but depends on hash logic |
-| SIMPLE COUNT | Count of rows        | Quick row count comparison             | Fast, but does not provide row-level detail |
-
-### 5. 📈 Visualisations
-The app includes interactive charts to visualize the benchmark results, making it easy to compare performance across different query types and datasets.
-
-## 🧪 Testing
-### Unit Tests
-Run the unit tests to ensure the app functions correctly.
+[MIT licence](LICENSE) · See also [cohort-diff-tool](https://github.com/mohamedshez/cohort-diff-tool), which compares two different tables
